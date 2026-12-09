@@ -10,7 +10,7 @@ import mediapipe as mp
 from .monitor import Monitor, State, Status
 from .posture import OPTIONAL, REQUIRED, compute_metrics
 from .settings import Settings, in_quiet_hours
-from .vision import extract, extract_face
+from .vision import draw_overlay, extract, extract_face
 
 TARGET_FPS = 8            # plenty for posture; keeps CPU low
 RETRY_CAMERA_S = 5
@@ -101,7 +101,6 @@ class Engine:
                                       min_tracking_confidence=0.5)
         face_mesh = mp.solutions.face_mesh.FaceMesh(max_num_faces=1, min_detection_confidence=0.5,
                                                     min_tracking_confidence=0.5)
-        draw = mp.solutions.drawing_utils
         cap = None
         last_status: Optional[Status] = None
         last_flush = time.time()
@@ -125,6 +124,8 @@ class Engine:
                     if cap is not None:
                         cap.release()
                         cap = None
+                    with self._frame_lock:
+                        self._frame = None                          # no stale preview while paused
                     emit(self.monitor.feed(None, loop_start))
                     self._stop.wait(0.3)
                     continue
@@ -150,7 +151,7 @@ class Engine:
                 face = (extract_face(face_res.multi_face_landmarks[0])
                         if face_res.multi_face_landmarks else None)
 
-                metrics = None
+                metrics, lm = None, None
                 if res.pose_landmarks:
                     vis = self.monitor.cfg.min_visibility
                     lm = extract(res.pose_landmarks, vis, REQUIRED + OPTIONAL)
@@ -162,9 +163,8 @@ class Engine:
                 emit(self.monitor.feed(metrics, now, alerts_allowed=not in_quiet_hours(self.settings)))
 
                 if self._preview:
-                    if res.pose_landmarks:
-                        draw.draw_landmarks(rgb, res.pose_landmarks, mp.solutions.pose.POSE_CONNECTIONS)
-                    small = cv2.resize(rgb, (320, int(320 * rgb.shape[0] / rgb.shape[1])))
+                    draw_overlay(rgb, res.pose_landmarks, face, lm)
+                    small = cv2.resize(rgb, (420, int(420 * rgb.shape[0] / rgb.shape[1])))
                     with self._frame_lock:
                         self._frame = small
 
