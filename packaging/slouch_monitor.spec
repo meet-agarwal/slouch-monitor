@@ -5,7 +5,7 @@ datas = collect_data_files("mediapipe")           # bundled .tflite pose / face 
 hidden = collect_submodules("pystray") + ["winotify", "PIL._tkinter_finder"]
 
 a = Analysis(["../run_app.py"], pathex=[".."], datas=datas, hiddenimports=hidden,
-             excludes=["matplotlib", "pytest"])
+             excludes=["pytest"]   # matplotlib must stay: mediapipe imports it at startup)
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="SlouchMonitor",
           console=False, icon="app.ico")
