@@ -1,5 +1,7 @@
 """Pure posture logic (no camera / MediaPipe dependency, so it is easy to test)."""
 import math
+import statistics
+from collections import deque
 from dataclasses import dataclass, fields
 from typing import Dict, List, Optional, Tuple
 
@@ -186,3 +188,24 @@ class SlouchTracker:
             self._last_alert = now
             return True
         return False
+
+
+class Smoother:
+    """Median filter over a sliding time window; robust to single-frame landmark glitches."""
+
+    def __init__(self, seconds: float = 1.0) -> None:
+        self.seconds = seconds
+        self._buf: "deque[Tuple[float, Metrics]]" = deque()
+
+    def clear(self) -> None:
+        self._buf.clear()
+
+    def add(self, m: Metrics, now: float) -> Metrics:
+        self._buf.append((now, m))
+        while self._buf and now - self._buf[0][0] > self.seconds:
+            self._buf.popleft()
+        out = {}
+        for f in fields(Metrics):
+            vals = [getattr(x, f.name) for _, x in self._buf if getattr(x, f.name) is not None]
+            out[f.name] = statistics.median(vals) if vals else None
+        return Metrics(**out)

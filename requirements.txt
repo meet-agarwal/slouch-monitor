@@ -1,4 +1,7 @@
 opencv-python>=4.8
 mediapipe>=0.10,<0.10.20
 numpy>=1.24
+pillow>=10
+pystray>=0.19; sys_platform != "darwin"
+winotify>=1.1; sys_platform == "win32"
 pytest>=7.0

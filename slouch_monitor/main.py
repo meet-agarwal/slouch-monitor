@@ -1,4 +1,4 @@
-"""Entry point: python -m slouch_monitor"""
+"""Developer/debug CLI with a preview window: python -m slouch_monitor.main"""
 import argparse
 import csv
 import time
@@ -10,26 +10,8 @@ import mediapipe as mp
 
 from .alerts import notify
 from .config import Config
+from .vision import extract, extract_face
 from .posture import FACE_KEYS, OPTIONAL, REQUIRED, Baseline, Landmarks, SlouchTracker, classify, compute_metrics
-
-PL = mp.solutions.pose.PoseLandmark
-IDS = {
-    "nose": PL.NOSE, "left_eye": PL.LEFT_EYE, "right_eye": PL.RIGHT_EYE,
-    "mouth_left": PL.MOUTH_LEFT, "mouth_right": PL.MOUTH_RIGHT,
-    "left_ear": PL.LEFT_EAR, "right_ear": PL.RIGHT_EAR,
-    "left_shoulder": PL.LEFT_SHOULDER, "right_shoulder": PL.RIGHT_SHOULDER,
-    "left_hip": PL.LEFT_HIP, "right_hip": PL.RIGHT_HIP,
-}
-
-
-# Face Mesh indices: forehead, chin, nose tip, cheek edges, upper/lower inner lip.
-FACE_IDS = {"forehead": 10, "chin": 152, "nose_tip": 1, "cheek_left": 234,
-            "cheek_right": 454, "lip_top": 13, "lip_bottom": 14}
-
-
-def extract_face(face_landmarks) -> Landmarks:
-    return {k: (face_landmarks.landmark[i].x, face_landmarks.landmark[i].y, face_landmarks.landmark[i].z)
-            for k, i in FACE_IDS.items()}
 
 
 def parse_args() -> Config:
@@ -43,15 +25,6 @@ def parse_args() -> Config:
     a = p.parse_args()
     return Config(camera_index=a.camera, slouch_hold_seconds=a.hold, alert_cooldown_seconds=a.cooldown,
                   show_window=not a.no_window, log_path=a.log)
-
-
-def extract(landmarks, min_vis: float, keys) -> Landmarks:
-    out: Landmarks = {}
-    for k in keys:
-        p = landmarks.landmark[IDS[k]]
-        if p.visibility >= min_vis:
-            out[k] = (p.x, p.y, p.z)
-    return out
 
 
 def main() -> None:

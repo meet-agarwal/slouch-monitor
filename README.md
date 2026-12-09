@@ -1,54 +1,54 @@
 # Slouch Monitor
 
-Real-time slouch detection for students using a laptop/desktop webcam
-(Python, OpenCV, MediaPipe Pose, NumPy). Based on the project logbook.
+A Windows desktop app that watches your sitting posture through the webcam and gives a
+gentle alert when you slouch. Built with Python, OpenCV, MediaPipe (Pose + Face Mesh), Tkinter.
 
-## Setup
+## Run from source
 ```bash
-python3 -m venv .venv && source .venv/bin/activate
+python -m venv .venv && .venv\Scripts\activate      # macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
+python -m slouch_monitor                # the app (tray icon + window)
+python -m slouch_monitor --minimized    # start hidden in the tray
+python -m slouch_monitor --cli --log session.csv   # developer mode: OpenCV window + CSV of all metrics
 ```
 
-## Run
+## Using the app
+1. **First run:** read the privacy note, accept, and sit upright for a few seconds (calibration).
+2. It then runs from the **system tray** (green = good, red = slouching, grey = paused / can't see you).
+   Closing the window keeps monitoring; use tray → *Quit* to exit.
+3. **Tray menu / Status tab:** pause (releases the camera), snooze 30 min / 1 h, recalibrate, camera preview.
+4. **Settings tab:** sensitivity (low / medium / high), alert delay and cooldown, sound, quiet hours,
+   break reminders, camera number, start with Windows.
+5. **Today** shows a posture score and an hourly good/slouched chart (stored locally in SQLite).
+
+Settings and history live in `%APPDATA%\SlouchMonitor`.
+
+## How detection works
+Each frame yields ~16 measurements (mouth/chin/ears to shoulders, face size, shoulder width, head
+nod, neck lean, tilts, depth-based head-forward, torso lean when hips are visible). They are
+median-filtered over 1 second, compared with *your own* upright baseline, and a slouch alert fires
+only if it lasts longer than the alert delay. Once slouching, you must return clearly to normal
+(hysteresis) before it resets, so it doesn't flicker.
+
+| Layer | File |
+|---|---|
+| Metrics, classification, smoothing | `slouch_monitor/posture.py` |
+| State machine (calibration, alerts, stats) | `slouch_monitor/monitor.py` |
+| Camera thread | `slouch_monitor/engine.py` |
+| Tray + window | `slouch_monitor/ui.py` |
+| Settings, history, autostart, toasts | `settings.py`, `history.py`, `autostart.py`, `alerts.py` |
+
+## Build the Windows installer
+On a Windows PC with Python 3.10/3.11 (and optionally Inno Setup 6): run `build_windows.bat`.
+Output: `dist\SlouchMonitor\SlouchMonitor.exe` and `dist\SlouchMonitor-Setup.exe`.
+Unsigned executables trigger a Windows SmartScreen warning ("More info → Run anyway").
+
+## Tests
 ```bash
-python -m slouch_monitor            # preview window; q = quit, c = recalibrate
-python -m slouch_monitor --hold 5 --cooldown 60 --no-window
-```
-Sit upright for ~4 seconds at start: this sets your personal baseline. A desktop
-notification fires when any slouch signal lasts longer than `--hold` seconds; alerts are
-rate-limited by `--cooldown`. Add `--log session.csv` to record every metric for tuning.
-
-## Tracked data points
-| Metric | Landmarks | Catches |
-|---|---|---|
-| neck_ratio | mouth, shoulders | head dropping / neck bending |
-| ear_ratio | ears, shoulders | head dropping (steadier than the mouth) |
-| shoulder_width | shoulders | leaning toward the screen |
-| face_width | eyes | leaning toward the screen |
-| shoulder_tilt_deg | shoulders | leaning sideways |
-| head_tilt_deg | ears | head tilted sideways |
-| chin_ratio | chin (Face Mesh), shoulders | neck compressing / head sinking |
-| lips_ratio | lips (Face Mesh), shoulders | head dropping, more precise than pose mouth |
-| face_height, jaw_width | forehead, chin, cheeks | leaning toward the screen |
-| head_pitch_deg | forehead + chin depth | head tilted down / chin tucked |
-| neck_lean_deg | chin -> shoulder midpoint line | neck leaning sideways |
-| head_forward | ears + shoulders depth (3D world) | forward head posture |
-| torso_lean_deg | hips + shoulders depth (3D world) | torso leaning forward (only if hips are visible) |
-
-The neck itself has no landmark; it is measured as the chin-to-shoulder-midpoint line.
-Depth metrics need MediaPipe's 3D world landmarks; the hip metric is skipped automatically
-on laptop cameras that cannot see the hips.
-
-## Test
-```bash
-pytest
+pytest                       # logic tests (no camera needed)
+RUN_UI_TESTS=1 pytest        # also the Tk UI smoke test (needs a Python with a working Tk 8.6+)
 ```
 
 ## Privacy
-The camera is used only locally. Frames are never saved or sent anywhere.
-
-## Layout
-- `slouch_monitor/posture.py` posture metrics, classification, debounce (unit tested)
-- `slouch_monitor/main.py` camera loop, calibration, overlay
-- `slouch_monitor/alerts.py` desktop notifications
-- `slouch_monitor/config.py` thresholds
+Video is processed locally and never saved or sent anywhere. Only seconds spent in good/slouched
+posture are stored.

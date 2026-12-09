@@ -1,0 +1,47 @@
+name: Build Windows installer
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt pyinstaller
+
+      - name: Run tests
+        run: pytest -q --ignore=tests/test_ui_smoke.py
+
+      - name: Build icon and executable
+        run: |
+          python packaging/make_icon.py
+          pyinstaller packaging/slouch_monitor.spec --noconfirm
+
+      - name: Install Inno Setup if missing
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+
+      - name: Build installer
+        shell: pwsh
+        run: '& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" packaging\installer.iss'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SlouchMonitor-Setup
+          path: dist/SlouchMonitor-Setup.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SlouchMonitor-portable
+          path: dist/SlouchMonitor/
