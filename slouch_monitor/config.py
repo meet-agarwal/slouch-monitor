@@ -17,6 +17,9 @@ class Config:
     head_forward_delta: float = 0.30
     # Upper body leaning forward from the hips (degrees beyond baseline). Needs hips in view.
     torso_lean_delta_deg: float = 12.0
+    # Face Mesh signals (degrees beyond baseline): head nodding down, neck leaning sideways.
+    head_pitch_delta_deg: float = 15.0
+    neck_lean_delta_deg: float = 12.0
     # Absolute tilts (degrees).
     max_shoulder_tilt_deg: float = 15.0
     max_head_tilt_deg: float = 20.0

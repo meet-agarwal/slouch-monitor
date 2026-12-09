@@ -11,6 +11,7 @@ Landmarks = Dict[str, Point3]
 REQUIRED = ["nose", "mouth_left", "mouth_right", "left_eye", "right_eye",
             "left_ear", "right_ear", "left_shoulder", "right_shoulder"]
 OPTIONAL = ["left_hip", "right_hip"]
+FACE_KEYS = ["forehead", "chin", "nose_tip", "cheek_left", "cheek_right", "lip_top", "lip_bottom"]
 
 
 @dataclass
@@ -23,6 +24,13 @@ class Metrics:
     head_tilt_deg: float              # sideways tilt of the ear line
     head_forward: Optional[float]     # ears ahead of shoulders in depth, in shoulder widths
     torso_lean_deg: Optional[float]   # forward lean of hips->shoulders (needs hips visible)
+    # --- Face Mesh based (None if no face mesh supplied) ---
+    chin_ratio: Optional[float] = None     # chin -> shoulder-mid vertical gap / shoulder width (neck length)
+    lips_ratio: Optional[float] = None     # lips -> shoulder-mid vertical gap / shoulder width
+    face_height: Optional[float] = None    # forehead -> chin (grows when closer to the screen)
+    jaw_width: Optional[float] = None      # cheek-to-cheek width (grows when closer to the screen)
+    head_pitch_deg: Optional[float] = None # nod: negative = chin tucked / looking down
+    neck_lean_deg: Optional[float] = None  # shoulder-mid -> chin line vs vertical (neck leaning sideways)
 
 
 def _mid(a: Tuple[float, ...], b: Tuple[float, ...]) -> Tuple[float, ...]:
@@ -34,14 +42,15 @@ def _tilt(left: Point3, right: Point3) -> float:
     return min(ang, 180 - ang)
 
 
-def compute_metrics(lm: Landmarks, world: Optional[Landmarks] = None) -> Optional[Metrics]:
-    """lm: image landmarks. world: optional 3D (metric) landmarks for depth-based metrics."""
+def compute_metrics(lm: Landmarks, world: Optional[Landmarks] = None,
+                    face: Optional[Landmarks] = None) -> Optional[Metrics]:
+    """lm: pose landmarks. world: optional 3D pose landmarks. face: optional Face Mesh points."""
     if any(k not in lm for k in REQUIRED):
         return None
     ls, rs = lm["left_shoulder"], lm["right_shoulder"]
     width = math.hypot(ls[0] - rs[0], ls[1] - rs[1])
-    face = math.hypot(lm["left_eye"][0] - lm["right_eye"][0], lm["left_eye"][1] - lm["right_eye"][1])
-    if width < 1e-6 or face < 1e-6:
+    eye_dist = math.hypot(lm["left_eye"][0] - lm["right_eye"][0], lm["left_eye"][1] - lm["right_eye"][1])
+    if width < 1e-6 or eye_dist < 1e-6:
         return None
 
     sh_mid_y = (ls[1] + rs[1]) / 2
@@ -61,15 +70,31 @@ def compute_metrics(lm: Landmarks, world: Optional[Landmarks] = None) -> Optiona
             sh = _mid(w["left_shoulder"], w["right_shoulder"])
             torso_lean = math.degrees(math.atan2(hip[2] - sh[2], abs(hip[1] - sh[1]) + 1e-9))
 
+    extra: Dict[str, Optional[float]] = {}
+    if face and all(k in face for k in FACE_KEYS):
+        fh, chin = face["forehead"], face["chin"]
+        sh_mid_x = (ls[0] + rs[0]) / 2
+        lips_y = (face["lip_top"][1] + face["lip_bottom"][1]) / 2
+        extra = dict(
+            chin_ratio=(sh_mid_y - chin[1]) / width,
+            lips_ratio=(sh_mid_y - lips_y) / width,
+            face_height=math.hypot(chin[0] - fh[0], chin[1] - fh[1]),
+            jaw_width=math.hypot(face["cheek_left"][0] - face["cheek_right"][0],
+                                 face["cheek_left"][1] - face["cheek_right"][1]),
+            head_pitch_deg=math.degrees(math.atan2(fh[2] - chin[2], chin[1] - fh[1])),
+            neck_lean_deg=math.degrees(math.atan2(chin[0] - sh_mid_x, sh_mid_y - chin[1])),
+        )
+
     return Metrics(
         neck_ratio=(sh_mid_y - mouth_y) / width,
         ear_ratio=(sh_mid_y - ear_y) / width,
         shoulder_width=width,
-        face_width=face,
+        face_width=eye_dist,
         shoulder_tilt_deg=_tilt(ls, rs),
         head_tilt_deg=_tilt(lm["left_ear"], lm["right_ear"]),
         head_forward=head_forward,
         torso_lean_deg=torso_lean,
+        **extra,
     )
 
 
@@ -107,12 +132,27 @@ def classify(m: Metrics, base: Baseline, cfg: Config) -> Tuple[bool, str]:
         b = base.get(name)
         return b is not None and b > 0 and cur > b * frac
 
+    def val_drop(cur: Optional[float], name: str) -> bool:
+        return cur is not None and drop(cur, name, cfg.neck_ratio_threshold)
+
+    def val_grow(cur: Optional[float], name: str, frac: float) -> bool:
+        return cur is not None and grow(cur, name, frac)
+
     if drop(m.neck_ratio, "neck_ratio", cfg.neck_ratio_threshold) or \
-            drop(m.ear_ratio, "ear_ratio", cfg.neck_ratio_threshold):
+            drop(m.ear_ratio, "ear_ratio", cfg.neck_ratio_threshold) or \
+            val_drop(m.chin_ratio, "chin_ratio") or val_drop(m.lips_ratio, "lips_ratio"):
         r.append("head dropped / neck bent")
     if grow(m.shoulder_width, "shoulder_width", cfg.shoulder_growth_threshold) or \
-            grow(m.face_width, "face_width", cfg.face_growth_threshold):
+            grow(m.face_width, "face_width", cfg.face_growth_threshold) or \
+            val_grow(m.face_height, "face_height", cfg.face_growth_threshold) or \
+            val_grow(m.jaw_width, "jaw_width", cfg.face_growth_threshold):
         r.append("leaning toward screen")
+    b = base.get("head_pitch_deg")
+    if m.head_pitch_deg is not None and b is not None and b - m.head_pitch_deg > cfg.head_pitch_delta_deg:
+        r.append("head tilted down")
+    b = base.get("neck_lean_deg")
+    if m.neck_lean_deg is not None and b is not None and abs(m.neck_lean_deg - b) > cfg.neck_lean_delta_deg:
+        r.append("neck leaning sideways")
     b = base.get("head_forward")
     if m.head_forward is not None and b is not None and m.head_forward - b > cfg.head_forward_delta:
         r.append("head pushed forward")

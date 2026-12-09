@@ -10,7 +10,7 @@ import mediapipe as mp
 
 from .alerts import notify
 from .config import Config
-from .posture import OPTIONAL, REQUIRED, Baseline, Landmarks, SlouchTracker, classify, compute_metrics
+from .posture import FACE_KEYS, OPTIONAL, REQUIRED, Baseline, Landmarks, SlouchTracker, classify, compute_metrics
 
 PL = mp.solutions.pose.PoseLandmark
 IDS = {
@@ -20,6 +20,16 @@ IDS = {
     "left_shoulder": PL.LEFT_SHOULDER, "right_shoulder": PL.RIGHT_SHOULDER,
     "left_hip": PL.LEFT_HIP, "right_hip": PL.RIGHT_HIP,
 }
+
+
+# Face Mesh indices: forehead, chin, nose tip, cheek edges, upper/lower inner lip.
+FACE_IDS = {"forehead": 10, "chin": 152, "nose_tip": 1, "cheek_left": 234,
+            "cheek_right": 454, "lip_top": 13, "lip_bottom": 14}
+
+
+def extract_face(face_landmarks) -> Landmarks:
+    return {k: (face_landmarks.landmark[i].x, face_landmarks.landmark[i].y, face_landmarks.landmark[i].z)
+            for k, i in FACE_IDS.items()}
 
 
 def parse_args() -> Config:
@@ -52,6 +62,8 @@ def main() -> None:
 
     print("Camera is used only locally; frames are never saved. Press 'q' to quit, 'c' to recalibrate.")
     pose = mp.solutions.pose.Pose(min_detection_confidence=0.5, min_tracking_confidence=0.5)
+    face_mesh = mp.solutions.face_mesh.FaceMesh(max_num_faces=1, min_detection_confidence=0.5,
+                                                min_tracking_confidence=0.5)
     draw = mp.solutions.drawing_utils
 
     log_file = writer = None
@@ -69,7 +81,11 @@ def main() -> None:
         if not ok:
             break
         frame = cv2.flip(frame, 1)
-        res = pose.process(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+        res = pose.process(rgb)
+        face_res = face_mesh.process(rgb)
+        face = (extract_face(face_res.multi_face_landmarks[0])
+                if face_res.multi_face_landmarks else None)
         now = time.time()
 
         metrics = None
@@ -77,9 +93,19 @@ def main() -> None:
             lm = extract(res.pose_landmarks, cfg.min_visibility, REQUIRED + OPTIONAL)
             world = (extract(res.pose_world_landmarks, cfg.min_visibility, REQUIRED + OPTIONAL)
                      if res.pose_world_landmarks else None)
-            metrics = compute_metrics(lm, world)
+            metrics = compute_metrics(lm, world, face)
             if cfg.show_window:
                 draw.draw_landmarks(frame, res.pose_landmarks, mp.solutions.pose.POSE_CONNECTIONS)
+                if face:
+                    h, w = frame.shape[:2]
+                    for pt in face.values():
+                        cv2.circle(frame, (int(pt[0] * w), int(pt[1] * h)), 3, (255, 200, 0), -1)
+                    sm = ((lm["left_shoulder"][0] + lm["right_shoulder"][0]) / 2 * w,
+                          (lm["left_shoulder"][1] + lm["right_shoulder"][1]) / 2 * h) \
+                        if "left_shoulder" in lm and "right_shoulder" in lm else None
+                    if sm:  # neck line: chin -> shoulder midpoint
+                        cv2.line(frame, (int(face["chin"][0] * w), int(face["chin"][1] * h)),
+                                 (int(sm[0]), int(sm[1])), (255, 200, 0), 2)
 
         reason, slouching = "", False
         if metrics is None:
@@ -108,9 +134,13 @@ def main() -> None:
                 writer.writerow(row)
 
         if cfg.show_window:
-            cv2.putText(frame, status, (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2)
+            panel_h = 45 + 20 * len(lines)
+            overlay = frame.copy()
+            cv2.rectangle(overlay, (0, 0), (330, panel_h), (0, 0, 0), -1)
+            frame = cv2.addWeighted(overlay, 0.6, frame, 0.4, 0)
+            cv2.putText(frame, status, (10, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2)
             for i, t in enumerate(lines):
-                cv2.putText(frame, t, (10, 60 + 20 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
+                cv2.putText(frame, t, (10, 55 + 20 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
             cv2.imshow("Slouch Monitor", frame)
             key = cv2.waitKey(1) & 0xFF
             if key == ord("q"):
@@ -123,6 +153,7 @@ def main() -> None:
     cap.release()
     cv2.destroyAllWindows()
     pose.close()
+    face_mesh.close()
     if log_file:
         log_file.close()
 

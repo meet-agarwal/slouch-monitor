@@ -27,9 +27,15 @@ rate-limited by `--cooldown`. Add `--log session.csv` to record every metric for
 | face_width | eyes | leaning toward the screen |
 | shoulder_tilt_deg | shoulders | leaning sideways |
 | head_tilt_deg | ears | head tilted sideways |
+| chin_ratio | chin (Face Mesh), shoulders | neck compressing / head sinking |
+| lips_ratio | lips (Face Mesh), shoulders | head dropping, more precise than pose mouth |
+| face_height, jaw_width | forehead, chin, cheeks | leaning toward the screen |
+| head_pitch_deg | forehead + chin depth | head tilted down / chin tucked |
+| neck_lean_deg | chin -> shoulder midpoint line | neck leaning sideways |
 | head_forward | ears + shoulders depth (3D world) | forward head posture |
 | torso_lean_deg | hips + shoulders depth (3D world) | torso leaning forward (only if hips are visible) |
 
+The neck itself has no landmark; it is measured as the chin-to-shoulder-midpoint line.
 Depth metrics need MediaPipe's 3D world landmarks; the hip metric is skipped automatically
 on laptop cameras that cannot see the hips.
 
